@@ -61,18 +61,28 @@ PlasmoidItem {
 
     PlasmaNM.NetworkStatus {
         id: nmStatus
-        onActiveConnectionsChanged: root.refreshStatus()
+        onActiveConnectionsChanged: nmDebounceTimer.restart()
     }
 
-    // Fallback poll only when checking a non-NM sysfs interface, or slow periodic verification
+    Timer {
+        id: nmDebounceTimer
+        interval: 300
+        repeat: false
+        onTriggered: root.refreshStatus()
+    }
+
+    // Only poll periodically when checking a non-NM sysfs interface (wg0, tailscale0, etc.).
+    // Pure NetworkManager connection checks are driven by PlasmaNM.NetworkStatus signals.
     Timer {
         id: pollTimer
         interval: Math.max(5, plasmoid.configuration.checkInterval || 60) * 1000
-        running: true
+        running: root.safeIface.length > 0
         repeat: true
-        triggeredOnStart: true
+        triggeredOnStart: false
         onTriggered: root.refreshStatus()
     }
+
+    Component.onCompleted: root.refreshStatus()
 
     function refreshStatus() {
         executableDataSource.exec(root.checkCommand)
@@ -85,7 +95,9 @@ PlasmoidItem {
         function onVpnConnectionNameChanged() { root.refreshStatus(); }
         function onCheckIntervalChanged() {
             pollTimer.interval = Math.max(5, plasmoid.configuration.checkInterval || 60) * 1000;
-            pollTimer.restart();
+            if (pollTimer.running) {
+                pollTimer.restart();
+            }
         }
     }
 
@@ -127,6 +139,9 @@ PlasmoidItem {
     }
 
     function toggleVpn() {
+        if (root.pendingToggleCmd.length > 0) {
+            return;
+        }
         root.currentStatusText = i18n("Toggling VPN...");
         root.pendingToggleCmd = root.toggleCommand;
         executableDataSource.exec(root.pendingToggleCmd);
@@ -156,7 +171,6 @@ PlasmoidItem {
 
         MouseArea {
             anchors.fill: parent
-            hoverEnabled: true
             onClicked: {
                 // Toggles the full popup layout rather than a blind background script
                 plasmoid.expanded = !plasmoid.expanded
@@ -210,6 +224,7 @@ PlasmoidItem {
 
                     PlasmaComponents.Button {
                         Layout.alignment: Qt.AlignHCenter
+                        enabled: root.pendingToggleCmd.length === 0
                         text: root.vpnActive ? i18n("Disconnect VPN") : i18n("Connect VPN")
                         icon.name: root.vpnActive ? "network-disconnect" : "network-connect"
                         onClicked: {
